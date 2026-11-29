@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FocusHero</string>
+    <string name="title_activity_main">FocusHero</string>
+    <string name="package_name">com.focushero.app</string>
+    <string name="custom_url_scheme">com.focushero.app</string>
+</resources>
