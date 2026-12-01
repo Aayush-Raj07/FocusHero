@@ -79,13 +79,9 @@ export function ActivityCard({
   const timerActive = timer !== null;
   const elapsed = timer ? timerElapsedSeconds(timer, now) : 0;
   const percent = todayTargetMinutes ? (todaySeconds / (todayTargetMinutes * 60)) * 100 : null;
-  const todayStatus =
-    percent != null && percent >= 100
-      ? percent > 100
-        ? ` · ${Math.round(percent)}%`
-        : ' ✓'
-      : '';
   const complete = percent != null && percent >= 100;
+  const todayStatus =
+    percent == null ? '' : complete ? ' ✓' : ` · ${Math.round(percent)}%`;
 
   const handleDrop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
@@ -130,7 +126,7 @@ export function ActivityCard({
           >
             <GripIcon width={10} height={16} />
           </button>
-          <span className="card-emoji" aria-hidden="true">
+          <span className="emoji-tile" aria-hidden="true">
             {activity.emoji}
           </span>
           <div className="card-title-wrap">
@@ -145,6 +141,15 @@ export function ActivityCard({
                 ) : null}
                 {todayStatus ? <span className={complete ? 'met' : undefined}>{todayStatus}</span> : null}
               </span>
+              <span className="dot" aria-hidden="true">·</span>
+              <span
+                className={`streak-inline${streak === 0 ? ' zero' : ''}`}
+                title={`Current streak: ${streak} day${streak === 1 ? '' : 's'}`}
+              >
+                <span className="flame" aria-hidden="true">🔥</span>
+                {streak}
+                <span className="visually-hidden">{`${streak}-day streak`}</span>
+              </span>
             </div>
           </div>
         </div>
@@ -156,15 +161,15 @@ export function ActivityCard({
               Start
             </button>
           ) : null}
-          <button type="button" className="pill-button" onClick={() => onOpenToday(activity)}>
+          <button
+            type="button"
+            className="pill-button"
+            onClick={() => onOpenToday(activity)}
+            aria-label={`Log time for ${activity.name} today`}
+          >
             <span className="today-dot" aria-hidden="true" />
             Today
           </button>
-          <span className={`streak-pill${streak === 0 ? ' zero' : ''}`} title={`Current streak: ${streak} day${streak === 1 ? '' : 's'}`}>
-            <span className="flame" aria-hidden="true">🔥</span>
-            {streak}
-            <span className="visually-hidden">{`${streak}-day streak`}</span>
-          </span>
           <div className="menu-wrap" ref={menuRef}>
             <button
               type="button"

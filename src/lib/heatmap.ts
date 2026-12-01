@@ -12,7 +12,7 @@ import type { ActivityTarget, HeatmapLevel } from '../types';
 export const LEVEL_THRESHOLDS = {
   low: 25,
   medium: 50,
-  high: 100,
+  high: 75,
 } as const;
 
 export function completionPercent(
@@ -25,8 +25,9 @@ export function completionPercent(
 
 /**
  * Heatmap intensity is based on this activity's own target, never a global
- * minute scale. Level 4 is capped visually at 100% even if the user overshoots.
- * A targetless activity shows level 1 for any positive time and never divides by zero.
+ * minute scale. 75% of the target already fills the square, and level 4 stays
+ * capped visually if the user overshoots. A targetless activity shows level 1
+ * for any positive time and never divides by zero.
  */
 export function completionLevel(
   loggedSeconds: number,
@@ -87,6 +88,8 @@ export interface BuildYearGridOptions {
   timezone: string;
   getSeconds: (dateKey: string) => number;
   getTargetMinutes: (dateKey: string) => number | null;
+  /** Optional custom level calculator. Defaults to completionLevel(seconds, targetMinutes). */
+  getLevel?: (seconds: number, targetMinutes: number | null) => HeatmapLevel;
 }
 
 export function buildYearGrid({
@@ -94,6 +97,7 @@ export function buildYearGrid({
   todayKey,
   getSeconds,
   getTargetMinutes,
+  getLevel,
 }: BuildYearGridOptions): YearGrid {
   const jan1 = `${year}-01-01`;
   const dec31 = `${year}-12-31`;
@@ -116,10 +120,11 @@ export function buildYearGrid({
       }
       const seconds = getSeconds(dateKey);
       const targetMinutes = getTargetMinutes(dateKey);
+      const level = getLevel ? getLevel(seconds, targetMinutes) : completionLevel(seconds, targetMinutes);
       column.push({
         dateKey,
         day,
-        level: completionLevel(seconds, targetMinutes),
+        level,
         seconds,
         percent: completionPercent(seconds, targetMinutes),
         targetMinutes,

@@ -48,6 +48,7 @@ function makeData(): AppData {
     ],
     timers: [],
     reviews: [{ id: 'r1', localDate: '2026-05-01', reviewedAt: 1 }],
+    countEntries: [],
     settings,
   };
 }

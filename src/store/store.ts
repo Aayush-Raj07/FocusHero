@@ -18,9 +18,13 @@ import {
 } from '../lib/native-persist';
 import type {
   Activity,
+  ActivityKind,
   ActivityTarget,
+  CountSet,
   AppData,
   AppDataSnapshot,
+  CountEntry,
+  CountEntrySource,
   TimeEntry,
   TimerSession,
   UserSettings,
@@ -50,6 +54,7 @@ export function emptyData(): AppData {
     activities: [],
     targets: [],
     entries: [],
+    countEntries: [],
     timers: [],
     reviews: [],
     settings: { ...DEFAULT_SETTINGS },
@@ -98,9 +103,17 @@ function loadData(): AppData {
     }
     return {
       version: 1,
-      activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+      activities: Array.isArray(parsed.activities)
+        ? parsed.activities.map((a: any) => ({
+            ...a,
+            kind: a?.kind === 'count' ? 'count' : 'time',
+            unit: a?.unit ?? null,
+            quickAdds: Array.isArray(a?.quickAdds) ? a.quickAdds : undefined,
+          }))
+        : [],
       targets: Array.isArray(parsed.targets) ? parsed.targets : [],
       entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+      countEntries: Array.isArray((parsed as any).countEntries) ? (parsed as any).countEntries : [],
       timers: Array.isArray(parsed.timers) ? parsed.timers : [],
       reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
       settings: sanitizeSettings(parsed.settings),
@@ -212,6 +225,11 @@ export interface ActivityInput {
   name: string;
   emoji: string;
   color: string;
+  kind?: ActivityKind;
+  unit?: string | null;
+  quickAdds?: number[];
+  supportsSets?: boolean;
+  heatmapMode?: 'target' | 'adaptive' | 'activity';
   targetMinutes: number | null;
   targetEffectiveFrom?: string;
 }
@@ -221,11 +239,14 @@ function validateActivityInput(input: ActivityInput): string | null {
   if (input.name.trim().length > 60) return 'Keep the name under 60 characters.';
   if (!input.emoji.trim()) return 'Choose an emoji.';
   if (!/^#[0-9a-fA-F]{6}$/.test(input.color)) return 'Choose a valid color.';
+  if (input.kind === 'count') {
+    if (input.unit != null && input.unit.trim().length > 20) return 'Keep the unit under 20 characters.';
+  }
   if (
     input.targetMinutes != null &&
-    (!Number.isFinite(input.targetMinutes) || input.targetMinutes < 1 || input.targetMinutes > 1440)
+    (!Number.isFinite(input.targetMinutes) || input.targetMinutes < 1 || input.targetMinutes > 100000)
   ) {
-    return 'A daily target must be between 1 minute and 24 hours.';
+    return 'A daily target must be a positive number.';
   }
   return null;
 }
@@ -235,11 +256,17 @@ export function addActivity(input: ActivityInput): { ok: true; activity: Activit
   if (error) return { ok: false, error };
   const data = snapshot.data;
   const now = Date.now();
+  const kind = input.kind ?? 'time';
   const activity: Activity = {
     id: makeId(),
     name: input.name.trim(),
     emoji: input.emoji.trim(),
     color: input.color,
+    kind,
+    unit: kind === 'count' ? (input.unit?.trim() || 'reps') : null,
+    quickAdds: kind === 'count' ? (input.quickAdds && input.quickAdds.length ? input.quickAdds : [5, 10, 20]) : undefined,
+    supportsSets: kind === 'count' ? (input.supportsSets ?? false) : undefined,
+    heatmapMode: kind === 'count' ? (input.heatmapMode ?? 'target') : undefined,
     sortOrder: data.activities.reduce((max, item) => Math.max(max, item.sortOrder), -1) + 1,
     createdAt: now,
     updatedAt: now,
@@ -267,9 +294,10 @@ export function addActivity(input: ActivityInput): { ok: true; activity: Activit
 
 export function updateActivity(
   id: string,
-  input: { name: string; emoji: string; color: string },
+  input: { name: string; emoji: string; color: string; kind?: ActivityKind; unit?: string | null; quickAdds?: number[]; supportsSets?: boolean; heatmapMode?: 'target' | 'adaptive' | 'activity' },
 ): ActionResult {
-  const error = validateActivityInput({ ...input, targetMinutes: null });
+  const kind = input.kind ?? 'time';
+  const error = validateActivityInput({ ...input, targetMinutes: null, kind });
   if (error) return { ok: false, error };
   const data = snapshot.data;
   commit({
@@ -281,6 +309,11 @@ export function updateActivity(
             name: input.name.trim(),
             emoji: input.emoji.trim(),
             color: input.color,
+            kind: input.kind ?? activity.kind,
+            unit: input.kind === 'count' ? (input.unit?.trim() || activity.unit || 'reps') : null,
+            quickAdds: input.kind === 'count' ? (input.quickAdds && input.quickAdds.length ? input.quickAdds : activity.quickAdds) : undefined,
+            supportsSets: input.kind === 'count' ? (input.supportsSets ?? activity.supportsSets) : undefined,
+            heatmapMode: input.kind === 'count' ? (input.heatmapMode ?? activity.heatmapMode ?? 'target') : undefined,
             updatedAt: Date.now(),
           }
         : activity,
@@ -295,11 +328,15 @@ export function setActivityTarget(id: string, targetMinutes: number | null, effe
   if (effectiveFromDate > todayKey(data.settings.timezone, Date.now())) {
     return { ok: false, error: 'Target changes can be effective today or earlier.' };
   }
+  const activity = data.activities.find((a) => a.id === id);
+  const isCount = activity?.kind === 'count';
+  const maxTarget = isCount ? 100000 : 1440;
+  const msg = isCount ? 'A daily target must be a positive whole number.' : 'A daily target must be between 1 minute and 24 hours.';
   if (
     targetMinutes != null &&
-    (!Number.isInteger(targetMinutes) || targetMinutes < 1 || targetMinutes > 1440)
+    (!Number.isInteger(targetMinutes) || targetMinutes < 1 || targetMinutes > maxTarget)
   ) {
-    return { ok: false, error: 'A daily target must be between 1 minute and 24 hours.' };
+    return { ok: false, error: msg };
   }
   if (!data.activities.some((activity) => activity.id === id)) {
     return { ok: false, error: 'That activity no longer exists.' };
@@ -360,6 +397,7 @@ export function deleteActivity(id: string): ActionResult {
     activities: data.activities.filter((activity) => activity.id !== id),
     targets: data.targets.filter((target) => target.activityId !== id),
     entries: data.entries.filter((entry) => entry.activityId !== id),
+    countEntries: data.countEntries.filter((entry) => entry.activityId !== id),
     timers: data.timers.filter((session) => session.activityId !== id),
   });
   return { ok: true };
@@ -692,6 +730,115 @@ export function deleteEntry(entryId: string): ActionResult {
   }
   commit({ ...data, entries: data.entries.filter((entry) => entry.id !== entryId) });
   return { ok: true };
+}
+
+/* ----------------------------------------------------------- count entries */
+
+export function countDayTotal(activityId: string, dateKey: string): number {
+  let total = 0;
+  for (const entry of snapshot.data.countEntries) {
+    if (entry.activityId === activityId && entry.localDate === dateKey) total += entry.amount;
+  }
+  return Math.max(0, total);
+}
+
+export function countEntriesForDate(activityId: string, dateKey: string): CountEntry[] {
+  return snapshot.data.countEntries
+    .filter((entry) => entry.activityId === activityId && entry.localDate === dateKey)
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export function addCountEntry(
+  activityId: string,
+  dateKey: string,
+  amount: number,
+  source: CountEntrySource = 'custom',
+  note?: string,
+  sets?: CountSet[],
+): ActionResult {
+  const dateError = validateLogDate(dateKey);
+  if (dateError) return { ok: false, error: dateError };
+  if (!Number.isFinite(amount) || amount === 0) {
+    return { ok: false, error: 'Enter a quantity greater than zero.' };
+  }
+  amount = Math.round(amount);
+  const data = snapshot.data;
+  if (!data.activities.some((activity) => activity.id === activityId)) {
+    return { ok: false, error: 'That activity no longer exists.' };
+  }
+  const now = Date.now();
+  const entry: CountEntry = {
+    id: makeId(),
+    activityId,
+    localDate: dateKey,
+    amount,
+    source,
+    note: note?.trim() ? note.trim() : undefined,
+    sets: sets && sets.length > 0 ? sets : undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+  commit({ ...data, countEntries: [...data.countEntries, entry] });
+  return { ok: true };
+}
+
+export function subtractCountEntry(
+  activityId: string,
+  dateKey: string,
+  amount: number,
+  note?: string,
+): ActionResult {
+  return addCountEntry(activityId, dateKey, -Math.abs(amount), 'adjustment', note);
+}
+
+export function updateCountEntry(
+  entryId: string,
+  changes: { amount?: number; note?: string | null },
+): ActionResult {
+  const data = snapshot.data;
+  const entry = data.countEntries.find((item) => item.id === entryId);
+  if (!entry) return { ok: false, error: 'That entry no longer exists.' };
+  let amount = entry.amount;
+  if (changes.amount != null) {
+    if (!Number.isFinite(changes.amount) || changes.amount === 0) {
+      return { ok: false, error: 'Enter a quantity greater than zero.' };
+    }
+    amount = Math.round(changes.amount);
+    const totalWithout = data.countEntries.reduce(
+      (sum, item) =>
+        item.activityId === entry.activityId && item.localDate === entry.localDate && item.id !== entry.id
+          ? sum + item.amount
+          : sum,
+      0,
+    );
+    if (totalWithout + amount < 0) {
+      return { ok: false, error: 'That change would make the day’s total negative.' };
+    }
+  }
+  const note = changes.note === undefined ? entry.note : changes.note?.trim() || undefined;
+  commit({
+    ...data,
+    countEntries: data.countEntries.map((item) =>
+      item.id === entryId ? { ...item, amount, note, updatedAt: Date.now() } : item,
+    ),
+  });
+  return { ok: true };
+}
+
+export function deleteCountEntry(entryId: string): ActionResult {
+  const data = snapshot.data;
+  if (!data.countEntries.some((entry) => entry.id === entryId)) {
+    return { ok: false, error: 'That entry no longer exists.' };
+  }
+  commit({ ...data, countEntries: data.countEntries.filter((entry) => entry.id !== entryId) });
+  return { ok: true };
+}
+
+export function undoLastCountEntry(activityId: string, dateKey: string): ActionResult {
+  const entries = countEntriesForDate(activityId, dateKey);
+  if (entries.length === 0) return { ok: false, error: 'Nothing to undo.' };
+  const last = entries[entries.length - 1];
+  return deleteCountEntry(last.id);
 }
 
 /* ------------------------------------------------------------ reviews/settings */

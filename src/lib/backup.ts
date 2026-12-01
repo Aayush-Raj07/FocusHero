@@ -5,8 +5,11 @@ import {
 } from './date';
 import type {
   Activity,
+  ActivityKind,
   ActivityTarget,
   AppData,
+  CountEntry,
+  CountEntrySource,
   DailyReview,
   EntrySource,
   TimeEntry,
@@ -15,6 +18,7 @@ import type {
 } from '../types';
 
 const SOURCES: EntrySource[] = ['timer', 'manual', 'adjustment'];
+const COUNT_SOURCES: CountEntrySource[] = ['quick', 'custom', 'adjustment'];
 const TIMER_STATUSES: TimerSession['status'][] = ['running', 'paused', 'saved', 'discarded'];
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
@@ -44,15 +48,63 @@ function sanitizeActivity(raw: unknown): Activity | null {
   const emoji = str(raw.emoji);
   const color = str(raw.color);
   if (!id || !name || !emoji || !color || !HEX_COLOR.test(color)) return null;
+  const kind: ActivityKind = raw.kind === 'count' ? 'count' : 'time';
+  const heatmapMode =
+    raw.heatmapMode === 'adaptive' || raw.heatmapMode === 'activity'
+      ? raw.heatmapMode
+      : 'target';
   return {
     id,
     name: name.slice(0, 60),
     emoji: emoji.slice(0, 12),
     color,
+    kind,
+    unit: kind === 'count' ? (str(raw.unit) ?? 'reps') : null,
+    quickAdds: kind === 'count' && Array.isArray(raw.quickAdds) ? raw.quickAdds.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0) : undefined,
+    supportsSets: kind === 'count' ? raw.supportsSets === true : undefined,
+    heatmapMode: kind === 'count' ? heatmapMode : undefined,
     sortOrder: num(raw.sortOrder) ?? 0,
     createdAt: num(raw.createdAt) ?? Date.now(),
     updatedAt: num(raw.updatedAt) ?? Date.now(),
     archivedAt: num(raw.archivedAt),
+  };
+}
+
+function sanitizeCountEntry(raw: unknown): CountEntry | null {
+  if (!isRecord(raw)) return null;
+  const id = str(raw.id);
+  const activityId = str(raw.activityId);
+  const localDate = str(raw.localDate);
+  const amount = num(raw.amount);
+  const source = str(raw.source) as CountEntrySource | null;
+  if (!id || !activityId || !localDate || !isValidDateKey(localDate)) return null;
+  if (amount == null || amount === 0) return null;
+  if (!source || !COUNT_SOURCES.includes(source)) return null;
+  const sets = Array.isArray(raw.sets)
+    ? raw.sets
+        .map((s) => {
+          if (!isRecord(s)) return null;
+          const reps = num(s.reps);
+          if (reps == null || reps <= 0) return null;
+          return {
+            id: str(s.id) ?? Math.random().toString(36).slice(2),
+            reps: Math.round(reps),
+            weight: num(s.weight) == null ? undefined : num(s.weight),
+            note: str(s.note) ?? undefined,
+          };
+        })
+        .filter((s): s is { id: string; reps: number; weight: number | undefined; note: string | undefined } => s !== null) as any
+    : undefined;
+  return {
+    id,
+    activityId,
+    localDate,
+    amount: Math.round(amount),
+    source,
+    note: str(raw.note) ?? undefined,
+    sets: sets && sets.length > 0 ? (sets as any) : undefined,
+    createdAt: num(raw.createdAt) ?? Date.now(),
+    updatedAt: num(raw.updatedAt) ?? Date.now(),
   };
 }
 
@@ -181,6 +233,9 @@ export function parseBackupJson(text: string, fallbackSettings: UserSettings): P
   const entries = raw.entries
     .map(sanitizeEntry)
     .filter((entry): entry is TimeEntry => entry !== null && activityIds.has(entry.activityId));
+  const countEntries = (Array.isArray(raw.countEntries) ? raw.countEntries : [])
+    .map(sanitizeCountEntry)
+    .filter((entry): entry is CountEntry => entry !== null && activityIds.has(entry.activityId));
   const timers = (Array.isArray(raw.timers) ? raw.timers : [])
     .map(sanitizeTimer)
     .filter((timer): timer is TimerSession => timer !== null && activityIds.has(timer.activityId));
@@ -196,6 +251,7 @@ export function parseBackupJson(text: string, fallbackSettings: UserSettings): P
         activities,
         targets,
         entries,
+        countEntries,
         timers,
         reviews,
         settings: sanitizeSettings(raw.settings, fallbackSettings),
@@ -209,6 +265,7 @@ export interface ImportSummary {
   activities: number;
   targets: number;
   entries: number;
+  countEntries: number;
   timers: number;
   reviews: number;
   duplicatesSkipped: number;
@@ -225,6 +282,7 @@ export function previewImport(current: AppData, incoming: AppData): ImportPrevie
   const existingActivities = new Set(current.activities.map((activity) => activity.id));
   const existingTargets = new Set(current.targets.map((target) => target.id));
   const existingEntries = new Set(current.entries.map((entry) => entry.id));
+  const existingCountEntries = new Set(current.countEntries.map((entry) => entry.id));
   const existingTimers = new Set(current.timers.map((timer) => timer.id));
   const existingReviews = new Set(current.reviews.map((review) => review.id));
   const targetKeys = new Set(
@@ -255,6 +313,13 @@ export function previewImport(current: AppData, incoming: AppData): ImportPrevie
     }
     return true;
   });
+  const countEntries = incoming.countEntries.filter((entry) => {
+    if (existingCountEntries.has(entry.id)) {
+      duplicatesSkipped += 1;
+      return false;
+    }
+    return true;
+  });
   const timers = incoming.timers.filter((timer) => {
     if (timer.status === 'running' || timer.status === 'paused') {
       activeTimersSkipped += 1;
@@ -278,6 +343,7 @@ export function previewImport(current: AppData, incoming: AppData): ImportPrevie
     activities: activities.length,
     targets: targets.length,
     entries: entries.length,
+    countEntries: countEntries.length,
     timers: timers.length,
     reviews: reviews.length,
     duplicatesSkipped,
@@ -311,6 +377,9 @@ export function mergeImport(
   const entries = incoming.entries.filter(
     (entry) => !current.entries.some((existing) => existing.id === entry.id),
   );
+  const countEntries = incoming.countEntries.filter(
+    (entry) => !current.countEntries.some((existing) => existing.id === entry.id),
+  );
   const timers = incoming.timers.filter(
     (timer) =>
       (timer.status === 'saved' || timer.status === 'discarded') &&
@@ -325,6 +394,7 @@ export function mergeImport(
     activities: [...current.activities, ...activities],
     targets: [...current.targets, ...targets],
     entries: [...current.entries, ...entries],
+    countEntries: [...current.countEntries, ...countEntries],
     timers: [...current.timers, ...timers],
     reviews: [...current.reviews, ...reviews],
     settings: {
@@ -342,6 +412,7 @@ export function mergeImport(
       activities: preview.activities,
       targets: preview.targets,
       entries: preview.entries,
+      countEntries: preview.countEntries,
       timers: preview.timers,
       reviews: preview.reviews,
       duplicatesSkipped: preview.duplicatesSkipped,

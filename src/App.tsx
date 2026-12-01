@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { currentYear, formatTimeOfDay, todayKey, zonedTimeToUtc } from './lib/date';
+import { currentYear, formatCompactDate, formatTimeOfDay, todayKey, zonedTimeToUtc } from './lib/date';
 import { buildYearGrid, targetForDate } from './lib/heatmap';
 import { activeTimer, activeActivities, moveActivity, reorderActivities, setArchived, useStore, startTimer, pauseTimer, resumeTimer, stopTimer, discardTimer, retrySave, deleteActivity, updateSettings } from './store/store';
 import { formatDuration } from './lib/format';
-import { streakForActivity } from './lib/stats';
+import { activityYearSeconds, dailyTotalsForYear, streakForActivity } from './lib/stats';
 import { splitTimerByDate, timerElapsedSeconds } from './lib/timer';
 import {
   checkNotificationPermission,
@@ -14,13 +14,19 @@ import {
   showBrowserNotification,
   syncNativeReminders,
 } from './lib/notifications';
+import type { Activity } from './types';
 import { ActivityCard } from './components/ActivityCard';
 import { ActivityForm } from './components/ActivityForm';
+import { CountsPage } from './components/CountsPage';
+import { CountHistory } from './components/CountHistory';
+
+import { InsightsPage } from './components/InsightsPage';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { DailyReview } from './components/DailyReview';
 import { DayDetail } from './components/DayDetail';
 import { SettingsDialog } from './components/SettingsDialog';
 import { PlusIcon, ReviewIcon, SettingsIcon } from './components/icons';
+
 import './styles.css';
 
 interface ToastState {
@@ -46,7 +52,11 @@ export function App() {
   const { data, saveError } = useStore();
   const tz = data.settings.timezone;
   const today = todayKey(tz);
-  const [selectedYear, setSelectedYear] = useState(() => currentYear(tz));
+  const thisYear = currentYear(tz);
+  const [selectedYear, setSelectedYear] = useState(thisYear);
+  const [tab, setTab] = useState<'time' | 'counts' | 'insights'>('time');
+  const [countHistoryActivity, setCountHistoryActivity] = useState<Activity | null>(null);
+  const lastCurrentYear = useRef(thisYear);
   const [now, setNow] = useState(Date.now());
   const [modal, setModal] = useState<ModalState | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
@@ -56,6 +66,7 @@ export function App() {
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
 
   const recoveredTimer = useRef(activeTimer(data)).current;
+  const active = activeTimer(data);
   const toastTimer = useRef<number | null>(null);
   const showToast = (message: string, error = false) => {
     setToast({ message, error });
@@ -63,22 +74,36 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 4200);
   };
 
-  // Tick faster while a timer is running so the clock stays accurate.
+  // Tick faster only while a timer is running so the clock stays accurate.
   useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), activeTimer(data) ? 1000 : 30000);
+    const interval = window.setInterval(
+      () => setNow(Date.now()),
+      active?.status === 'running' ? 1000 : 30000,
+    );
     return () => window.clearInterval(interval);
-  }, [!!activeTimer(data)]);
+  }, [active?.status]);
+
+  // Advance the year view at New Year without disturbing deliberate history browsing.
+  useEffect(() => {
+    const previous = lastCurrentYear.current;
+    if (previous === thisYear) return;
+    setSelectedYear((year) => (year === previous ? thisYear : year));
+    lastCurrentYear.current = thisYear;
+  }, [thisYear]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
     void syncNativeReminders(data.settings, data.reviews);
   }, [data.settings.reminderEnabled, data.settings.reminderTime, data.settings.timezone, data.reviews.length]);
 
-  // Tapping a scheduled reminder opens that evening’s review.
+  // Tapping a scheduled reminder opens that evening's review.
   useEffect(
     () =>
       onNativeNotificationAction((dateKey) => {
-        const valid = dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey) && dateKey <= today ? dateKey : undefined;
+        const valid =
+          dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey) && dateKey <= today
+            ? dateKey
+            : undefined;
         setModal({ type: 'review', dateKey: valid });
       }),
     [today],
@@ -90,8 +115,10 @@ export function App() {
     void checkNotificationPermission().then((permission) => {
       if (!alive) return;
       const stored = data.settings.notificationPermission;
-      if (permission === 'granted' && stored !== 'granted') updateSettings({ notificationPermission: 'granted' });
-      if (permission === 'denied' && stored !== 'denied') updateSettings({ notificationPermission: 'denied' });
+      if (permission === 'granted' && stored !== 'granted')
+        updateSettings({ notificationPermission: 'granted' });
+      if (permission === 'denied' && stored !== 'denied')
+        updateSettings({ notificationPermission: 'denied' });
     });
     return () => {
       alive = false;
@@ -122,7 +149,6 @@ export function App() {
   }, [modal, confirm]);
 
   // Recovery banner: only for a timer that existed when the app opened.
-  const active = activeTimer(data);
   const showRecovery =
     recoveredTimer !== null &&
     !recoveryDismissed &&
@@ -226,7 +252,8 @@ export function App() {
     if (!result.ok) showToast(result.error, true);
   };
 
-  const activities = activeActivities(data);
+  const allActive = activeActivities(data);
+  const timeActivities = allActive.filter((a) => (a.kind ?? 'time') === 'time');
   const activityById = new Map(data.activities.map((activity) => [activity.id, activity]));
   const editingActivity = modal?.type === 'edit' ? activityById.get(modal.activityId) ?? null : null;
   const dayActivity = modal?.type === 'day' ? activityById.get(modal.activityId) ?? null : null;
@@ -304,14 +331,41 @@ export function App() {
     showToast('Retry complete. Check the message above if it failed again.');
   };
 
+
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="brand" aria-label="FocusHero">
-          <span className="brand-mark" aria-hidden="true">🍎</span>
-          <span>FocusHero</span>
+        <div className="header-top">
+          <div className="brand" aria-label="FocusHero">
+            <img className="brand-mark" src="/icon.svg" alt="" width={27} height={27} aria-hidden="true" />
+            <span className="brand-name">FocusHero</span>
+          </div>
+          <div className="header-actions">
+            <button type="button" className="ghost-button" onClick={() => setModal({ type: 'add' })}>
+              <PlusIcon width={13} height={13} />
+              <span className="ghost-label">Add activity</span>
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setModal({ type: 'review' })}
+              aria-label="Open today's daily review"
+              title="Daily review"
+            >
+              <ReviewIcon width={15} height={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setModal({ type: 'settings' })}
+              aria-label="Open settings"
+            >
+              <SettingsIcon width={15} height={15} />
+            </button>
+          </div>
         </div>
-        <div className="toolbar">
+        <div className="header-sub">
+          <span className="header-date">Today · {formatCompactDate(today)}</span>
           <div className="year-control" role="group" aria-label="Selected year">
             <button
               type="button"
@@ -323,45 +377,21 @@ export function App() {
             <span className="year-label">{selectedYear}</span>
             <button
               type="button"
-              onClick={() => setSelectedYear((year) => Math.min(currentYear(tz), year + 1))}
-              disabled={selectedYear >= currentYear(tz)}
+              onClick={() => setSelectedYear((year) => Math.min(thisYear, year + 1))}
+              disabled={selectedYear >= thisYear}
               aria-label="Next year"
             >
               ›
             </button>
-            {selectedYear !== currentYear(tz) ? (
+            {selectedYear !== thisYear ? (
               <button
                 type="button"
-                className="text-button"
-                onClick={() => setSelectedYear(currentYear(tz))}
-                style={{ padding: '2px 8px', fontSize: 11 }}
+                className="year-reset"
+                onClick={() => setSelectedYear(thisYear)}
               >
                 This year
               </button>
             ) : null}
-          </div>
-          <div className="toolbar-right">
-            <button type="button" className="ghost-button" onClick={() => setModal({ type: 'add' })}>
-              <PlusIcon width={13} height={13} />
-              <span className="ghost-label">Add activity</span>
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => setModal({ type: 'review' })}
-              aria-label="Open today’s daily review"
-              title="Daily review"
-            >
-              <ReviewIcon width={16} height={16} />
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => setModal({ type: 'settings' })}
-              aria-label="Open settings"
-            >
-              <SettingsIcon width={16} height={16} />
-            </button>
           </div>
         </div>
       </header>
@@ -380,8 +410,9 @@ export function App() {
       {showRecovery ? (
         <div className="banner warm" role="status">
           <div className="banner-text">
-            Your {recoveredTimer?.activityId ? activityById.get(recoveredTimer.activityId)?.name : 'activity'}{' '}
-            timer is still{' '}
+            Your {recoveredTimer?.activityId ? activityById.get(recoveredTimer.activityId)?.name : 'activity'}{
+              ' '
+            }timer is still{' '}
             {recoveredTimer?.status === 'paused' ? 'paused' : 'running'} from{' '}
             {formatTimeOfDay(recoveredTimer!.startedAt, tz)}
             {recoveredTimer?.status === 'paused' ? ` with ${formatDuration(timerElapsedSeconds(recoveredTimer!, now))} recorded` : ''}.
@@ -428,88 +459,107 @@ export function App() {
         </div>
       ) : null}
 
-      {activities.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-emoji" aria-hidden="true">🌱</div>
-          <h2>Nothing tracked yet</h2>
-          <p>
-            Add an activity — Coding, Piano, Running, anything — and FocusHero will fill a year of
-            squares as you show up.
-          </p>
-          <div className="empty-example" aria-hidden="true">
-            {Array.from({ length: 14 }).map((_, index) => (
-              <span key={index} />
-            ))}
-          </div>
-          <button type="button" className="button primary" onClick={() => setModal({ type: 'add' })}>
-            <PlusIcon width={13} height={13} />
-            Add your first activity
-          </button>
-        </div>
-      ) : (
-        <div className="activity-list">
-          {activities.map((activity) => {
-            const gridData = buildGridFor(activity.id, data, selectedYear, today, tz);
-            const streak = streakForActivity(data.entries, activity.id, today);
-            const yearSeconds = yearlySeconds(data.entries, activity.id, selectedYear);
-            const todayTarget = targetForDate(data.targets, activity.id, today)?.targetMinutes ?? null;
-            const todaySeconds =
-              baseDaySeconds(data.entries, activity.id, today) +
-              (active?.activityId === activity.id ? provisionalTodaySeconds : 0);
-            return (
-              <ActivityCard
-                key={activity.id}
-                activity={activity}
-                grid={gridData}
-                streak={streak}
-                yearSeconds={yearSeconds}
-                todaySeconds={todaySeconds}
-                todayTargetMinutes={todayTarget}
-                timer={active?.activityId === activity.id ? active : null}
-                now={now}
-                onStart={handleStart}
-                onOpenToday={(item) => setModal({ type: 'day', activityId: item.id, dateKey: today })}
-                onSelectDate={(item, dateKey) => setModal({ type: 'day', activityId: item.id, dateKey })}
-                onEdit={(item) => setModal({ type: 'edit', activityId: item.id })}
-                onArchive={handleArchive}
-                onDelete={handleDelete}
-                onMove={handleMove}
-                onPause={handlePause}
-                onResume={handleResume}
-                onStopTimer={handleStopTimer}
-                onDiscardTimer={handleDiscardTimer}
-                onReorder={handleReorder}
-              />
-            );
-          })}
-        </div>
-      )}
+      {/* Main content area - tab dependent */}
+      <div className="main-content">
+        {tab === 'time' ? (
+          <>
+            {timeActivities.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-emoji" aria-hidden="true">🌱</div>
+                <h2>Nothing tracked yet</h2>
+                <p>
+                  Add an activity — Coding, Piano, Running, anything — and FocusHero fills a year of squares as you show up.
+                </p>
+                <div className="empty-example" aria-hidden="true">
+                  {Array.from({ length: 14 }).map((_, index) => (
+                    <span key={index} />
+                  ))}
+                </div>
+                <button type="button" className="button primary" onClick={() => setModal({ type: 'add' })}>
+                  <PlusIcon width={13} height={13} /> Add your first activity
+                </button>
+              </div>
+            ) : (
+              <div className="activity-list">
+                {timeActivities.map((activity) => {
+                  const gridData = buildGridFor(activity.id, data, selectedYear, today, tz);
+                  const streak = streakForActivity(data.entries, data.targets, activity.id, today);
+                  const yearSeconds = activityYearSeconds(data.entries, activity.id, selectedYear);
+                  const todayTarget = targetForDate(data.targets, activity.id, today)?.targetMinutes ?? null;
+                  const todaySeconds =
+                    baseDaySeconds(data.entries, activity.id, today) +
+                    (active?.activityId === activity.id ? provisionalTodaySeconds : 0);
+                  return (
+                    <ActivityCard
+                      key={activity.id}
+                      activity={activity}
+                      grid={gridData}
+                      streak={streak}
+                      yearSeconds={yearSeconds}
+                      todaySeconds={todaySeconds}
+                      todayTargetMinutes={todayTarget}
+                      timer={active?.activityId === activity.id ? active : null}
+                      now={now}
+                      onStart={handleStart}
+                      onOpenToday={(item) => setModal({ type: 'day', activityId: item.id, dateKey: today })}
+                      onSelectDate={(item, dateKey) => setModal({ type: 'day', activityId: item.id, dateKey })}
+                      onEdit={(item) => setModal({ type: 'edit', activityId: item.id })}
+                      onArchive={handleArchive}
+                      onDelete={handleDelete}
+                      onMove={handleMove}
+                      onPause={handlePause}
+                      onResume={handleResume}
+                      onStopTimer={handleStopTimer}
+                      onDiscardTimer={handleDiscardTimer}
+                      onReorder={handleReorder}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            {timeActivities.length > 0 ? (
+              <div className="legend">
+                <span>Less</span>
+                <div className="legend-swatches">
+                  {[0, 1, 2, 3, 4].map((level) => (
+                    <span
+                      key={level}
+                      className="legend-swatch"
+                      style={{ backgroundColor: level === 0 ? '#2e2f35' : '#d8dadf', opacity: level === 0 ? 1 : 0.16 + level * 0.21 }}
+                    />
+                  ))}
+                </div>
+                <span>More</span>
+              </div>
+            ) : null}
+            <p className="legend-note">
+              Square colour is the share of that activity's own daily target. 30 minutes of Running and 3 hours of Coding both fill up at their own target.
+            </p>
+          </>
+        ) : null}
 
-      {activities.length > 0 ? (
-        <div className="legend">
-          <span>Less</span>
-          <div className="legend-swatches">
-            {[0, 1, 2, 3, 4].map((level) => (
-              <span
-                key={level}
-                className="legend-swatch"
-                style={{ backgroundColor: level === 0 ? '#414249' : '#62a9e8', opacity: level === 0 ? 1 : 0.18 + level * 0.2 }}
-              />
-            ))}
-          </div>
-          <span>More</span>
-        </div>
-      ) : null}
-      <p className="legend-note">
-        Square colour is the share of that activity’s own daily target — 30 minutes of Running
-        and 3 hours of Coding both reach full intensity at 100%.
-      </p>
+        {tab === 'counts' ? (
+          <CountsPage
+            today={today}
+            showToast={showToast}
+            onEdit={(a) => setModal({ type: 'edit', activityId: a.id })}
+            onArchive={handleArchive}
+            onDelete={handleDelete}
+            onOpenHistory={(a) => setCountHistoryActivity(a)}
+            onAdd={() => setModal({ type: 'add' })}
+          />
+        ) : null}
+
+        {tab === 'insights' ? (
+          <InsightsPage today={today} tz={tz} />
+        ) : null}
+      </div>
 
       <footer className="app-footer">
-        FocusHero stores data on this device. Export a JSON backup from Settings before clearing
-        browser or app storage.
+        FocusHero stores data on this device. Export a JSON backup from Settings before clearing browser or app storage.
       </footer>
 
+      {/* Modals */}
       {modal?.type === 'add' ? (
         <ActivityForm
           mode="create"
@@ -557,11 +607,7 @@ export function App() {
       <ConfirmDialog
         open={confirm?.kind === 'switch-timer'}
         title="Switch timers?"
-        message={
-          switchFrom && switchTo
-            ? `${switchFrom.name} timer is running. Stop and save ${switchFrom.name}, then start ${switchTo.name}?`
-            : 'Stop the running timer before starting another?'
-        }
+        message={switchFrom && switchTo ? `${switchFrom.name} timer is running. Stop and save ${switchFrom.name}, then start ${switchTo.name}?` : 'Stop the running timer before starting another?'}
         confirmLabel="Stop & Save, then Start"
         onConfirm={runConfirm}
         onClose={() => setConfirm(null)}
@@ -569,13 +615,7 @@ export function App() {
       <ConfirmDialog
         open={confirm?.kind === 'archive'}
         title="Archive this activity?"
-        message={
-          archiveActivity
-            ? archiveWithTimer
-              ? `Stop and save the running timer, then archive ${archiveActivity.name}. Its heatmap and history stay available in Settings.`
-              : `Archive ${archiveActivity.name}? It disappears from the dashboard, but its time history remains available in Settings.`
-            : 'Archive this activity?'
-        }
+        message={archiveActivity ? archiveWithTimer ? `Stop and save the running timer, then archive ${archiveActivity.name}. Its heatmap and history stay available in Settings.` : `Archive ${archiveActivity.name}? It disappears from the dashboard, but its time history remains available in Settings.` : 'Archive this activity?'}
         confirmLabel={archiveWithTimer ? 'Stop, save & archive' : 'Archive'}
         onConfirm={runConfirm}
         onClose={() => setConfirm(null)}
@@ -583,11 +623,7 @@ export function App() {
       <ConfirmDialog
         open={confirm?.kind === 'delete'}
         title="Delete permanently?"
-        message={
-          deleteActivityTarget
-            ? `Delete ${deleteActivityTarget.name} permanently? This removes all of its time entries, target history, and heatmap. This cannot be undone. Export a backup first if you want to keep it.`
-            : 'Delete this activity permanently?'
-        }
+        message={deleteActivityTarget ? `Delete ${deleteActivityTarget.name} permanently? This removes all of its time entries, target history, and heatmap. This cannot be undone. Export a backup first if you want to keep it.` : 'Delete this activity permanently?'}
         confirmLabel="Delete activity"
         danger
         onConfirm={runConfirm}
@@ -612,6 +648,22 @@ export function App() {
         onClose={() => setConfirm(null)}
       />
 
+      {countHistoryActivity ? (
+        <CountHistory
+          activity={countHistoryActivity}
+          timezone={tz}
+          onClose={() => setCountHistoryActivity(null)}
+          onChanged={(message) => showToast(message)}
+        />
+      ) : null}
+
+      {/* Bottom navigation */}
+      <nav className="bottom-nav" aria-label="Main navigation">
+        <button type="button" className={tab === 'time' ? 'active' : ''} onClick={() => setTab('time')}>Time</button>
+        <button type="button" className={tab === 'counts' ? 'active' : ''} onClick={() => setTab('counts')}>Counts</button>
+        <button type="button" className={tab === 'insights' ? 'active' : ''} onClick={() => setTab('insights')}>Insights</button>
+      </nav>
+
       {toast ? (
         <div className={`toast${toast.error ? ' error' : ''}`} role="status" aria-live="polite">
           {toast.message}
@@ -622,30 +674,15 @@ export function App() {
 }
 
 function buildGridFor(activityId: string, data: ReturnType<typeof useStore>['data'], year: number, today: string, tz: string) {
-  const entries = data.entries;
+  const totals = dailyTotalsForYear(data.entries, activityId, year);
   const targets = data.targets;
   return buildYearGrid({
     year,
     todayKey: today,
     timezone: tz,
-    getSeconds: (dateKey) => {
-      let total = 0;
-      for (const entry of entries) {
-        if (entry.activityId === activityId && entry.localDate === dateKey) total += entry.durationSeconds;
-      }
-      return total;
-    },
+    getSeconds: (dateKey) => totals.get(dateKey) ?? 0,
     getTargetMinutes: (dateKey) => targetForDate(targets, activityId, dateKey)?.targetMinutes ?? null,
   });
-}
-
-function yearlySeconds(entries: { activityId: string; localDate: string; durationSeconds: number }[], activityId: string, year: number): number {
-  let total = 0;
-  const prefix = `${year}-`;
-  for (const entry of entries) {
-    if (entry.activityId === activityId && entry.localDate.startsWith(prefix)) total += entry.durationSeconds;
-  }
-  return Math.max(0, total);
 }
 
 function baseDaySeconds(entries: { activityId: string; localDate: string; durationSeconds: number }[], activityId: string, dateKey: string): number {

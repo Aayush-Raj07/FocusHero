@@ -17,14 +17,15 @@ describe('completionLevel', () => {
     expect(completionLevel(30 * 60, 30)).toBe(4);
   });
 
-  it('applies the default thresholds at 25%, 50% and 100%', () => {
+  it('applies the thresholds at 25%, 50% and 75%', () => {
     expect(completionLevel(0, 60)).toBe(0);
     expect(completionLevel(1, 60)).toBe(1);
     expect(completionLevel(15 * 60 - 1, 60)).toBe(1);
     expect(completionLevel(15 * 60, 60)).toBe(2);
     expect(completionLevel(30 * 60 - 1, 60)).toBe(2);
     expect(completionLevel(30 * 60, 60)).toBe(3);
-    expect(completionLevel(60 * 60 - 1, 60)).toBe(3);
+    expect(completionLevel(45 * 60 - 1, 60)).toBe(3);
+    expect(completionLevel(45 * 60, 60)).toBe(4);
     expect(completionLevel(60 * 60, 60)).toBe(4);
   });
 

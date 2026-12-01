@@ -53,7 +53,7 @@ try {
   assert((await page.locator('.activity-card').count()) === 1, 'one activity card appears');
   assert((await card.locator('.card-title').innerText()) === 'Coding', 'card shows the activity name');
   assert((await card.locator('.card-meta').innerText()).includes('Today 0m / 45m'), 'card shows today’s target');
-  assert((await card.locator('.streak-pill').innerText()).includes('0'), 'streak starts at zero');
+  assert((await card.locator('.streak-inline').innerText()).includes('0'), 'streak starts at zero');
 
   // --- manual logging + corrections --------------------------------------
   await card.getByRole('button', { name: 'Today' }).click();

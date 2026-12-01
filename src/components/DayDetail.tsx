@@ -55,7 +55,7 @@ export function DayDetail({ activity, dateKey, timezone, onClose, onChanged }: D
     setError(null);
     const seconds = hours * 3600 + minutes * 60;
     if (seconds < 60) {
-      setError('Enter at least one minute.');
+      setError('Enter at least one minute, or use a quick amount.');
       return;
     }
     const result =
@@ -168,8 +168,8 @@ export function DayDetail({ activity, dateKey, timezone, onClose, onChanged }: D
         {targetMinutes == null
           ? 'No target on this date — any recorded time shows a light square (level 1).'
           : percent != null && percent >= 100
-            ? `Target met. Visual intensity stays at level 4 above 100%; the true percentage is ${formatPercent(percent)}.`
-            : `Level ${level} of 4. Intensity comes from this activity’s own target, not a global minute scale.`}
+            ? `Target met. The square is full from 75% upward; the true percentage is ${formatPercent(percent)}.`
+            : `Level ${level} of 4. Intensity comes from this activity’s own target — full at 75% or more.`}
       </p>
 
       <div className="section-label">Entries</div>

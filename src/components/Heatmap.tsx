@@ -49,6 +49,8 @@ interface HeatmapProps {
   accent: string;
   activityName: string;
   onSelectDate: (dateKey: string) => void;
+  /** Optional formatter for the cell value. Defaults to formatDuration. */
+  formatValue?: (value: number) => string;
 }
 
 function cellTooltip(cell: HeatmapCell): string | null {
@@ -61,7 +63,8 @@ function cellTooltip(cell: HeatmapCell): string | null {
   return `Target ${formatTargetMinutes(cell.targetMinutes)} · Level ${cell.level} of 4`;
 }
 
-export function Heatmap({ grid, accent, activityName, onSelectDate }: HeatmapProps) {
+export function Heatmap({ grid, accent, activityName, onSelectDate, formatValue }: HeatmapProps) {
+  const fmt = formatValue ?? formatDuration;
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -167,7 +170,7 @@ export function Heatmap({ grid, accent, activityName, onSelectDate }: HeatmapPro
           }}
         >
           <strong>{formatLongDate(tooltip.cell.dateKey)}</strong>
-          <span>{tooltip.cell.isFuture ? 'Not logged yet' : formatDuration(tooltip.cell.seconds)}</span>
+          <span>{tooltip.cell.isFuture ? 'Not logged yet' : fmt(tooltip.cell.seconds)}</span>
           {!tooltip.cell.isFuture && tooltip.cell.targetMinutes != null ? (
             <>
               {' · '}

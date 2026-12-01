@@ -174,6 +174,7 @@ export function splitIntervalByLocalDate(
 }
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const WEEKDAYS_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = [
   'January',
   'February',
@@ -194,6 +195,12 @@ export function formatLongDate(key: string): string {
   const { year, month, day } = parseDateKey(key);
   const weekday = weekdayMondayFirst(key);
   return `${WEEKDAYS[weekday]}, ${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+/** e.g. "Sun, 29 Nov 2026" */
+export function formatCompactDate(key: string): string {
+  const { year, month, day } = parseDateKey(key);
+  return `${WEEKDAYS_SHORT[weekdayMondayFirst(key)]}, ${day} ${MONTHS[month - 1].slice(0, 3)} ${year}`;
 }
 
 /** e.g. "29 Nov 2026" */
