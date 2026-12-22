@@ -1,12 +1,12 @@
 # FocusHero
 
-FocusHero is a calm, local-first yearly time tracker. Each activity gets its own Monday-first heatmap for the selected year, with square intensity based on that activity's own daily target. Timers, manual logging, target history, streaks, evening reviews, reminders, and JSON/CSV backup are included.
+FocusHero is a calm, local-first yearly time tracker. Each activity gets its own Monday-first heatmap for the selected year, with square intensity based on that activity's own daily target. Timers, manual logging, target history, streaks, evening reviews, reminders, optional count tracking with an Insights tab, and JSON/CSV backup are included.
 
 The same React app ships as a web build and as a signed Android APK.
 
 ## Install the Android app
 
-**Artifact:** `FocusHero.apk` (3.9 MB, version 1.0.0)
+**Artifact:** `FocusHero.apk` (4.2 MB, version 1.0.0)
 
 - Requires Android 7.0 or newer (`minSdk 24`).
 - Package ID: `com.focushero.app`
@@ -16,7 +16,7 @@ The same React app ships as a web build and as a signed Android APK.
 
 1. Copy `FocusHero.apk` to the phone.
 2. Open it and allow installing from that app/file manager when Android asks.
-3. If a debug build of FocusHero is already installed, uninstall it first — Android will not replace an app with a different signing certificate. Uninstalling also clears its local data.
+3. If a previous release build of FocusHero is already installed, uninstall it first — this release is signed with a different certificate than any older release build. Android will not replace an app whose signature does not match. Uninstalling also clears its local data.
 
 ### With adb
 
@@ -41,10 +41,10 @@ Android may delay reminders if exact alarms are denied or if an OEM battery mana
 
 ## What was tested
 
-- **49 unit tests** covering date/timezone/DST handling, heatmap levels and targets, streaks, timer splitting, backup parsing/merging/CSV, and store persistence.
+- **54 unit tests** covering date/timezone/DST handling, heatmap levels and targets, streaks, timer splitting, backup parsing/merging/CSV, and store persistence.
 - **Full browser flow** (desktop + mobile viewport): empty state, create/edit activity, targets, manual add/subtract/edit, timer start/pause/resume/stop, reload persistence, heatmap and day sheet, archive/restore/delete, settings, JSON/CSV export, duplicate-safe import, dialog closing, and responsive layout.
 - **Android emulator (API 37), debug build of the same source:** create activity, log time, back-button dialog handling, timer accuracy while minimized, timer recovery after Android process death, stop-and-save, 60 reminder notifications scheduled, and a real local notification delivered while the app was closed. JSON export opened the Android share chooser and wrote the backup file; the system file picker imported a backup; imported and newly created data survived a force-stop 400 ms after saving.
-- **Signed release APK:** signature verified with `apksigner`, installed cleanly on the emulator, and launched with the expected dark UI and empty state. The release build is not debuggable, so browser-driven instrumentation is only available on the debug build.
+- **Signed release APK:** signature verified with `apksigner`, installed cleanly on the emulator after uninstalling any older release build, and launched with the expected dark UI and empty state. The launcher icon and header brand mark use the new app icon. The release build is not debuggable, so browser-driven instrumentation is only available on the debug build.
 
 Not verified: physical phones, every Android OEM's battery/notification behavior, and accessibility with a hardware screen reader.
 
@@ -124,5 +124,9 @@ Verify a build with:
 ## APK checksum
 
 ```
-SHA-256  66a45d69942c810474e78b15f0bcb99cd659dd058026a6a1bd6fa85842aae3b7  FocusHero.apk
+SHA-256  0fa72bab8ab2f2b323a7047c31ad03ebcd6e6b72eed58afed82c399edb2a9085  FocusHero.apk
 ```
+
+## License
+
+[MIT](LICENSE)
