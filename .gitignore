@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+.freebuff/
+
+# Build output
+dist/
+dist-ssr/
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Android / Capacitor local configuration
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+android/keystore/
+*.keystore
+*.jks
+android/app/src/main/java/com/ansh2008/
+
+# Signing / install side files
+*.idsig
+FocusHero-QR.png
+FocusHero-Install-QR.png
+
+# Unused Expo scaffold (this project is Vite + Capacitor, not Expo)
+/eas.json
+/app.json
