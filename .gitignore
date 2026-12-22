@@ -46,3 +46,5 @@ FocusHero-Install-QR.png
 # Unused Expo scaffold (this project is Vite + Capacitor, not Expo)
 /eas.json
 /app.json
+.vercel
+.env*

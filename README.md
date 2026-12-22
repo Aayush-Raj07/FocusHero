@@ -4,6 +4,8 @@ FocusHero is a calm, local-first yearly time tracker. Each activity gets its own
 
 The same React app ships as a web build and as a signed Android APK.
 
+**Live web app:** [focushero-omega.vercel.app](https://focushero-omega.vercel.app)
+
 ## Install the Android app
 
 **Artifact:** `FocusHero.apk` (4.2 MB, version 1.0.0)
